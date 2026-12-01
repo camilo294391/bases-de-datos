@@ -387,12 +387,6 @@ select id_departamento, id_pais, codigo_iso3166_2, codigo_local, nombre, tipo fr
 select distinct p.id_pais, p.codigo_iso2, p.codigo_iso3, p.nombre from pais p inner join continente c on p.id_continente = c.id_continente
 inner join departamento d on p.id_pais = d.id_pais where c.nombre = 'América' and p.nombre like '%a%';
 
--- C1 --
-
-alter table ciudad add column poblacion_estimada int unsigned null;
-
-describe ciudad;
-
 -- pregunta #3 --
 
 select c.id_continente, c.nombre from continente c
@@ -411,47 +405,145 @@ from pais p
 left join departamento d on p.id_pais = d.id_pais group by p.id_pais, p.codigo_iso2, p.nombre
 order by total_divisiones desc, p.nombre asc;
 
+-- pregunta 5 --
+
+select c.id_ciudad, c.nombre, c.poblacion_estimada, c.superficie_km2, round(c.poblacion_estimada / c.superficie_km2, 2) as densidad_hab_km2 from ciudad c
+where c.poblacion_estimada is not null
+and c.superficie_km2 is not null
+order by densidad_hab_km2 desc;
+
+-- pregunta 6 --
+
+select p.id_pais, p.codigo_iso2, p.nombre as pais, coalesce (sum(c.poblacion_estimada), 0) as poblacion_acumulada, count(c.poblacion_estimada) as ciudades_con_estimacion
+from pais p left join departamento d on p.id_pais = d.id_pais
+left join ciudad c on d.id_departamento = c.id_departamento
+group by p.id_pais, p.codigo_iso2, p.nombre
+order by poblacion_acumulada desc, p.nombre asc;
+
+-- pregunta 7 --
+
+update ciudad
+set poblacion_estimada = 320000 where codigo_divipola = '76109';
+
+-- comprobacion --
+
+select codigo_divipola, nombre, poblacion_estimada, superficie_km2, anio_referencia
+from ciudad where codigo_divipola = '76109';
+
+-- pregunta 8 --
+
+create table departamento_respaldo like departamento;
+
+insert into departamento_respaldo
+select * from departamento;
+
+-- comprobar que la copia quedo completa --
+
+select (select count(*) from departamento) as original,
+(select count(*) from departamento_respaldo) as copia;
+
+-- 2) estado antes del borrados --
+
+select p.nombre as pais, count(d.id_departamento) as total_divisiones
+from pais p
+left join departamento d on p.id_pais = d.id_pais
+where p.codigo_iso2 in ('CO','PE','EC')
+group by p.id_pais, p.nombre;
+
+-- 3) borrar las divisiones de ecuador sin ciudades --
+
+delete from departamento
+where id_pais = (select id_pais from pais where codigo_iso2 = 'EC')
+and id_departamento not in (select id_departamento from ciudad);
+
+-- 4) comprobacion despues del borrado --
+
+select p.nombre as pais, count(d.id_departamento) as total_divisiones
+from pais p
+left join departamento d on p.id_pais = d.id_pais
+where p.codigo_iso2 in ('CO','PE','EC')
+group by p.id_pais, p.nombre;
+
+select count(*) as total_departamentos from departamento;
+
+select count(*) as ecuador_en_pais from pais where codigo_iso2 = 'EC';
+
+-- 5) restaurar la copia (solo devuelve las filas que faltan) --
+
+insert into departamento
+select r.* from departamento_respaldo r
+where r.id_departamento not in (select id_departamento from departamento);
+
+-- 6) comprobar la restauracion --
+
+select (select count(*) from departamento) as original,
+(select count(*) from departamento_respaldo) as copia;
+
+select p.nombre as pais, count(d.id_departamento) as total_divisiones
+from pais p
+left join departamento d on p.id_pais = d.id_pais
+where p.codigo_iso2 in ('CO','PE','EC')
+group by p.id_pais, p.nombre;
+
+-- C1 --
+
+alter table ciudad add column poblacion_estimada int unsigned null;
+
+describe ciudad;
+
 -- C2 --
+
 ALTER TABLE ciudad
 ADD COLUMN superficie_km2 DECIMAL(10,2) NULL
   CHECK (superficie_km2 IS NULL OR superficie_km2 > 0);
 DESCRIBE ciudad;
 
 -- C3 --
+
 ALTER TABLE ciudad
 ADD COLUMN activo BOOLEAN NOT NULL DEFAULT TRUE;
 SELECT id_ciudad, nombre, activo FROM ciudad LIMIT 10;
 
 -- C4 --
+
 ALTER TABLE ciudad
 ADD COLUMN anio_referencia SMALLINT UNSIGNED NULL
   CHECK (anio_referencia IS NULL OR (anio_referencia BETWEEN 1900 AND 2100));
 DESCRIBE ciudad;
 
 -- C5 --
+
 ALTER TABLE ciudad
 MODIFY COLUMN nombre VARCHAR(200) NOT NULL;
 DESCRIBE ciudad;
 
 -- C6 --
+
 -- 1) Agregar columna temporal
+
 ALTER TABLE departamento
 ADD COLUMN observaciones VARCHAR(250) NULL;
 -- 2) Comprobar que el atributo quedó creado
+
 DESCRIBE departamento;
 -- 3) Eliminar la columna sin perder los demás datos
+
 ALTER TABLE departamento
 DROP COLUMN observaciones;
 -- 4) Comprobar que se eliminó y los datos siguen intactos
+
 DESCRIBE departamento;
 SELECT COUNT(*) AS total_departamentos FROM departamento;
 
 -- C7 --
+
 -- 1) Estado antes del cambio (para evidencia)
+
 SELECT codigo_divipola, nombre, poblacion_estimada, superficie_km2, anio_referencia
 FROM ciudad
 WHERE codigo_divipola IN ('05001','05088','76001','76109','76520','76834','27001','19001','52001','52356');
 -- 2) Actualización de las 10 ciudades (Paso común C7)
+
 UPDATE ciudad
 SET
   poblacion_estimada = CASE codigo_divipola
@@ -481,6 +573,40 @@ SET
   anio_referencia = 2026
 WHERE codigo_divipola IN ('05001','05088','76001','76109','76520','76834','27001','19001','52001','52356');
 -- 3) Comprobación después del cambio (para evidencia)
+
 SELECT codigo_divipola, nombre, poblacion_estimada, superficie_km2, anio_referencia
 FROM ciudad
 WHERE codigo_divipola IN ('05001','05088','76001','76109','76520','76834','27001','19001','52001','52356');
+
+-- C8 --
+
+insert into departamento (id_pais, codigo_iso3166_2, codigo_local, nombre, tipo)
+values(
+(select id_pais from pais where codigo_iso2 = 'co'),
+'CO-ZPR',
+null,
+'Zona de pruebas',
+'Zona experimental'
+);
+
+-- comprobacion --
+
+select id_departamento, id_pais, codigo_iso3166_2, codigo_local, nombre, tipo
+from departamento where codigo_iso3166_2 = 'CO-ZPR';
+
+-- C9 --
+
+insert into ciudad (id_departamento, codigo_divipola, nombre, poblacion_estimada, superficie_km2, anio_referencia) values(
+(select id_departamento from departamento where codigo_iso3166_2 = 'CO-ZPR'),
+null, 'puerto laboratorio',
+12000, 40.00, 2026
+),
+(
+(select id_departamento from departamento where codigo_iso3166_2 = 'CO-ZPR'),
+null, 'Villa Ensayo', 8000, 25.00, 2026
+);
+
+-- comprobacion --
+
+select c.id_ciudad, c.codigo_divipola, c.nombre, c.poblacion_estimada,c.superficie_km2, c.anio_referencia, c.activo, d.nombre as division
+from ciudad c join departamento d on c.id_departamento = d.id_departamento where d.codigo_iso3166_2 = 'CO-ZPR';
